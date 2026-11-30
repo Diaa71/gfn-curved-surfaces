@@ -3,3 +3,4 @@ runs/
 samples/
 wandb/
 __pycache__/
+logs/
