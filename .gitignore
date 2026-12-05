@@ -1,6 +1,7 @@
 .venv/
-runs/
-samples/
-wandb/
 __pycache__/
-logs/
+wandb/
+# what run.sh writes: saved states, configurations and histories of the runs
+experiments/runs*/
+experiments/restart_control/B/
+*.ckpt
