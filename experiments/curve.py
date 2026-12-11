@@ -68,7 +68,7 @@ class Reward(Proxy):
     def look(self, states):
         # log reward and feasibility of every state
         keys = [tuple(k) for k in states.tolist()]
-        new = [k for k in keys if k not in self.memory]
+        new = list(dict.fromkeys(k for k in keys if k not in self.memory))
         if new:
             if len(new[0]) == 1:
                 # an angle: the point is on the curve, and the speed makes the density one per unit of length

@@ -36,11 +36,13 @@ class GFlowNetAgent(replay.GFlowNetAgent):
                 raise RuntimeError("Local search sampled an invalid forward action.")
         return env.state
     
-    def sample_batch(self, n_forward=0, train=True, **kwargs):
+    def sample_batch(self, n_forward=0, train=True, reward_limit=None, **kwargs):
         """Add backward training paths from proposals on randomly chosen forward anchors."""
+        """Add local-search training paths without exceeding the reward budget."""
         if not train:
             return super().sample_batch(n_forward=n_forward, train=False, **kwargs)
         batch, times, forward_endpoints = self._sample_baseline_training_batch(n_forward)
+        self.proxy.look(batch.get_terminating_states(proxy=True))
         if forward_endpoints:
             if "search" not in self.rng_states:
                 search_seed = int(self.rng.integers(2**62))
@@ -50,9 +52,13 @@ class GFlowNetAgent(replay.GFlowNetAgent):
                 anchor_indices = torch.randperm(len(forward_endpoints))[:self.search_anchors].tolist()
                 proposals = []
                 for index in anchor_indices:
+                    if reward_limit is not None and self.proxy.count["rewards"] >= reward_limit:
+                        break
                     incumbent = forward_endpoints[index]
                     incumbent_log_reward = self.proxy.look(self.env.states2proxy([incumbent]))[0][0]
                     for _ in range(self.search_refinements):
+                        if reward_limit is not None and self.proxy.count["rewards"] >= reward_limit:
+                            break
                         candidate = self._propose_endpoint(incumbent, depth=self.search_depth)
                         if candidate is None:
                             continue

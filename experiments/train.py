@@ -32,7 +32,7 @@ def main(config):
     # one stage of one seed has five random streams: the initial weights, forward actions, uniform end states,
     # draws from the bank, backward actions
     stage = ["whole", "A", "B"].index(config.proxy.scenario)
-    seeds = np.random.SeedSequence([config.seed, stage]).generate_state(5, np.uint64).tolist()
+    seeds = np.random.SeedSequence([config.seed, stage]).generate_state(6, np.uint64).tolist()
     torch.manual_seed(seeds[0])
     gfn = gflownet_from_config(config)
     gfn.logZ.data[:] = 0
@@ -42,7 +42,7 @@ def main(config):
         gfn.rng_states[name] = torch.get_rng_state()
     gfn.uniform_rng, gfn.bank_rng = np.random.default_rng(seeds[2]), np.random.default_rng(seeds[3])
     proxy = gfn.proxy
-
+    gfn.rng_states["search"] = torch.Generator().manual_seed(seeds[5]).get_state()
     step, seconds = 0, 0
     if config.start:
         state = torch.load(config.start)
@@ -59,13 +59,24 @@ def main(config):
         if mark in saved:
             continue
         # an update computes 100 rewards while the bank is empty and 75 afterwards
-        while step < config.updates and proxy.count["rewards"] + (75 if gfn.bank else 100) <= mark:
+        # while step < config.updates and proxy.count["rewards"] + (75 if gfn.bank else 100) <= mark:
+        #     step += 1
+        #     gfn.it = step
+        #     # the batch that is sampled has no reward attached, so it is merged into one that has
+        #     batch = Batch(env=gfn.env, proxy=proxy, device=gfn.device, float_type=gfn.float)
+        #     batch.merge(gfn.sample_batch(n_forward=50)[0])
+        #     loss = gfn.loss.compute(batch, get_sublosses=True)["all"]
+        while step < config.updates:
+            remaining_rewards = mark - proxy.count["rewards"]
+            baseline_cost = 75 if gfn.bank else 100
+            if remaining_rewards < baseline_cost:
+                break
             step += 1
             gfn.it = step
-            # the batch that is sampled has no reward attached, so it is merged into one that has
             batch = Batch(env=gfn.env, proxy=proxy, device=gfn.device, float_type=gfn.float)
-            batch.merge(gfn.sample_batch(n_forward=50)[0])
+            batch.merge(gfn.sample_batch(n_forward=50, reward_limit=mark)[0])
             loss = gfn.loss.compute(batch, get_sublosses=True)["all"]
+            assert proxy.count["rewards"] <= mark, "Training exceeded the reward budget."
             loss.backward()
             gfn.opt.step()
             gfn.opt.zero_grad()
