@@ -53,6 +53,8 @@ def main(config):
             gfn.bank.extend(state["bank"])
             proxy.memory, proxy.count = state["memory"], state["count"]
             gfn.uniform_rng.bit_generator.state, gfn.bank_rng.bit_generator.state = state["numpy"]
+            if hasattr(gfn, "search_stats") and state.get("search_stats") is not None:
+                gfn.search_stats = state["search_stats"]            
 
     started = time.time() - seconds
     for mark in config.marks:
@@ -88,12 +90,23 @@ def main(config):
         torch.save({"step": step, "forward": gfn.forward_policy.model.state_dict(), "backward": gfn.backward_policy.model.state_dict(),
                     "state_flow": None, "logZ": gfn.logZ.detach().clone(), "optimizer": gfn.opt.state_dict(),
                     "bank": list(gfn.bank), "memory": proxy.memory, "count": proxy.count, "actions": gfn.actions, "seconds": seconds,
-                    "torch": gfn.rng_states, "numpy": [gfn.uniform_rng.bit_generator.state, gfn.bank_rng.bit_generator.state]},
+                    "search_stats": getattr(gfn, "search_stats", None), "torch": gfn.rng_states, "numpy": [gfn.uniform_rng.bit_generator.state, gfn.bank_rng.bit_generator.state]},
                    out + "/ckpts/%07d.ckpt" % mark)
         # mark, updates, rewards, scores, projections, constraint answers, actions, seconds, log Z, peak memory in MB
         peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
         with open(out + "/marks.txt", "a") as f:
             f.write("%d %d %d %d %d %d %d %.0f %.4f %.0f\n" % (mark, step, *proxy.count.values(), gfn.actions, seconds, float(gfn.logZ), peak_mb))
+        if hasattr(gfn, "search_stats"):
+            stats = gfn.search_stats
+            valid = stats["valid_proposals"]
+            improvement_rate = stats["improved"] / valid if valid else 0.0
+            mean_displacement = stats["displacement_sum"] / valid if valid else 0.0
+            stats_file = out + "/search_stats.tsv"
+            write_header = not os.path.exists(stats_file)
+            with open(stats_file, "a") as f:
+                if write_header:
+                    f.write("\t".join(["mark", "rewards", *stats.keys(), "improvement_rate", "mean_displacement"]) + "\n")
+                f.write("\t".join(map(str, [mark, proxy.count["rewards"], *stats.values(), improvement_rate, mean_displacement])) + "\n")            
     gfn.logger.end()
 
 
