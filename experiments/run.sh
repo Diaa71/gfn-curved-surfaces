@@ -40,10 +40,16 @@ elif [ -e "$dir/ckpts" ]; then
     echo "run.sh: $dir already holds a run. use another OUT, or RESUME=True with START" >&2; exit 1
 fi
 
+agent=${AGENT:-replay.GFlowNetAgent}
+search_args=()
+if [ "$agent" = local_search.GFlowNetAgent ]; then
+    search_args=("+gflownet.search_depth=${SEARCH_DEPTH:-1}" "+gflownet.search_refinements=${SEARCH_REFINEMENTS:-1}" "+gflownet.search_anchors=${SEARCH_ANCHORS:-1}")
+fi
+
 export OMP_NUM_THREADS=1
 python train.py $env float_precision=64 proxy._target_=curve.Reward +proxy.shape=$shape +proxy.scenario=$scenario \
     proxy.reward_function=exponential +proxy.reward_function_kwargs.beta=1 +proxy.reward_function_kwargs.alpha=1 \
-    gflownet._target_=${AGENT:-replay.GFlowNetAgent} seed=$seed gflownet.seed=$seed \
+    "gflownet._target_=$agent" "${search_args[@]}" seed=$seed gflownet.seed=$seed \
     evaluator.period=-1 n_samples=0 policy.forward.n_hid=256 policy.forward.n_layers=3 \
     gflownet.optimizer.z_dim=1 gflownet.optimizer.lr_z_mult=100 gflownet.random_action_prob=0.1 \
     "+start=${start:-null}" ${resume:-+resume=False} "+marks=${MARKS:-$marks}" +updates=${UPDATES:-$updates} \
