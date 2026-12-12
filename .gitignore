@@ -1,7 +1,9 @@
 .venv/
 __pycache__/
 wandb/
+experiments/logs/
 # what run.sh writes: saved states, configurations and histories of the runs
 experiments/runs*/
 experiments/restart_control/B/
+experiments/restart_control/torusB/
 *.ckpt

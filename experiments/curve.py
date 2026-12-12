@@ -5,12 +5,16 @@ from gflownet.proxy.base import Proxy
 from gflownet.utils.common import tfloat
 from scipy.spatial import cKDTree
 
-# length of each curve, and the largest length per unit of angle along it
+
 LENGTH = {"ellipse": 3.63316808, "flower": 4.97884491}
 TOP_SPEED = {"ellipse": np.sqrt(125 / 192), "flower": np.sqrt(15 / 16)}
+
 # angles and heights of the four bumps of the score
 PEAKS = np.array([0.0, 1.5, 3.0, 4.5])
 HEIGHTS = np.array([1.0, 0.5, 0.8, 0.3])
+
+
+
 # directions of the two allowed caps of the flower in each scenario. a cap has half width 0.45 rad
 CAPS = {"A": [0, 1.5], "B": [1.5, 3]}
 HALF_WIDTH = 0.45
@@ -65,23 +69,27 @@ class Reward(Proxy):
         self.memory = {}
         self.count = {"rewards": 0, "scores": 0, "projections": 0, "constraint": 0}
 
+    def compute(self, x):
+
+        if x.shape[1] == 1:
+            # an angle: the point is on the curve, and the speed makes the density one per unit of length
+            theta = x[:, 0]
+            z = point(theta, self.shape)
+            log_reward = np.log(score(z, self.shape) * speed(theta, self.shape))
+        else:
+
+            theta, distance = project(x, self.shape)
+            z = point(theta, self.shape)
+            log_reward = np.log(score(z, self.shape)) - distance**2 / (2 * 0.1**2)
+            self.count["projections"] += len(x)
+        return log_reward, feasible(z, self.scenario)
+
     def look(self, states):
         # log reward and feasibility of every state
         keys = [tuple(k) for k in states.tolist()]
         new = [k for k in keys if k not in self.memory]
         if new:
-            if len(new[0]) == 1:
-                # an angle: the point is on the curve, and the speed makes the density one per unit of length
-                theta = np.array(new)[:, 0]
-                x = point(theta, self.shape)
-                log_reward = np.log(score(x, self.shape) * speed(theta, self.shape))
-            else:
-                # a point of the box: the score of its nearest curve point, times a band of width 0.1
-                theta, distance = project(np.array(new), self.shape)
-                x = point(theta, self.shape)
-                log_reward = np.log(score(x, self.shape)) - distance**2 / (2 * 0.1**2)
-                self.count["projections"] += len(new)
-            ok = feasible(x, self.scenario)
+            log_reward, ok = self.compute(np.array(new))
             self.count["rewards"] += len(new)
             self.count["scores"] += len(new)
             self.count["constraint"] += len(new) * (self.scenario != "whole")
@@ -96,37 +104,40 @@ class Reward(Proxy):
 
 class Angles(ContinuousTorus):
     def _extract_vonmises_parameters(self, policy_outputs):
-        # the concentration (every third output, as a log) is kept below 1000: without this the gated reward gives NaN
         top = torch.full_like(policy_outputs, torch.inf)
         top[:, 2::3] = np.log(1000 - self.vonmises_min_concentration)
         return super()._extract_vonmises_parameters(torch.minimum(policy_outputs, top))
 
 
 class Local(Angles):
-    # the first step is a whole angle u in [-pi, pi). each later step is u * width / pi, at most 2% of the curve
-    def __init__(self, shape, **kwargs):
+
+    def __init__(self, shape=None, width=None, **kwargs):
         super().__init__(**kwargs)
-        assert self.n_dim == 1 and self.distr_type == "von_mises"
-        self.width = 0.02 * LENGTH[shape] / TOP_SPEED[shape]
+        if width is None:
+            width = [0.02 * LENGTH[shape] / TOP_SPEED[shape]]
+        assert self.distr_type == "von_mises" and len(width) == self.n_dim and max(width) < np.pi
+        self.width = tfloat(width, float_type=self.float, device=self.device)
 
     def step_scale(self, states_from, is_backward):
         # a forward step from a state with t steps made is step t + 1. a backward step from it undoes step t
         steps_made = tfloat([s[-1] for s in states_from], float_type=self.float, device=self.device)
-        scale = torch.full_like(steps_made, self.width / np.pi)
+        scale = (self.width / np.pi).repeat(len(states_from), 1)
         scale[steps_made + (not is_backward) == 1] = 1
         return scale
 
     def sample_actions_batch(self, policy_outputs, mask=None, states_from=None, is_backward=False, **kwargs):
         actions = super().sample_actions_batch(policy_outputs, mask, states_from, is_backward, **kwargs)
-        return [(a[0] * c,) for a, c in zip(actions, self.step_scale(states_from, is_backward).tolist())]
+        actions = tfloat(actions, float_type=self.float, device=self.device) * self.step_scale(states_from, is_backward)
+        return [tuple(a) for a in actions.tolist()]
 
     def get_logprobs(self, policy_outputs, actions, mask, states_from=None, is_backward=False):
         scale = self.step_scale(states_from, is_backward)
         actions = tfloat(actions, float_type=self.float, device=self.device)
-        logp = super().get_logprobs(policy_outputs, actions / scale[:, None], mask, states_from, is_backward)
-        # change of variable for a real step. the stop action and the forced step back to the start keep 0
+        logp = super().get_logprobs(policy_outputs, actions / scale, mask, states_from, is_backward)
+        # change of variable for a real step, one term for every coordinate. the stop action and the forced step
+        # back to the start keep 0
         is_step = torch.all(~mask, dim=1)
-        logp = logp - torch.log(scale) * is_step
-        # a short step longer than the width cannot happen (1e-9 is room for rounding)
-        too_long = is_step & (scale < 1) & (actions[:, 0].abs() > self.width * (1 + 1e-9))
+        logp = logp - torch.log(scale).sum(1) * is_step
+        # a short step longer than its width in any coordinate cannot happen (1e-9 is room for rounding)
+        too_long = is_step & ((scale < 1) & (actions.abs() > self.width * (1 + 1e-9))).any(1)
         return torch.where(too_long, -torch.inf, logp)

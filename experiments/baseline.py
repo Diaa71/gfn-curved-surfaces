@@ -1,5 +1,4 @@
-# the targets sampled without training, by rejection: a uniform angle is kept with probability proportional to
-# score * speed, and only the kept angles are asked for feasibility. writes results/baseline.csv
+
 import numpy as np
 import pandas as pd
 

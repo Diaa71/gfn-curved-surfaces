@@ -1,6 +1,5 @@
-# loads a saved state, samples end states, walks each back to the start with the backward policy, builds the same
-# trajectories again from the start, and prints log PF, log PB and log R of both, which agree.
-# usage: example.py runs/A/Clocal/seed301/ckpts/2000000.ckpt
+# loads a saved state, samples end states, walks each back to the start with the backward policy, builds the same trajectories again from the start, and prints log PF, log PB and log R of both, which agree.
+
 import sys
 
 import torch
@@ -8,7 +7,6 @@ from gflownet.utils.batch import Batch, compute_logprobs_trajectories
 from gflownet.utils.common import load_gflownet_from_rundir, tbool
 
 state_file = sys.argv[1]
-# the loader of the library does not know these saved states, so the model is loaded in two steps
 gfn, config = load_gflownet_from_rundir(state_file.split("/ckpts")[0], load_last_checkpoint=False)
 gfn.load_checkpoint(torch.load(state_file))
 env, n = gfn.env, 3
