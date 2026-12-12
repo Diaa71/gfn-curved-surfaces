@@ -11,8 +11,7 @@ from gflownet.utils.common import gflownet_from_config
 from omegaconf import open_dict
 
 
-# the training loop of the library with a budget in computed rewards: the state of the run is saved when the
-# count reaches each mark (0 is the untrained state), and the run ends at the last mark or after config.updates
+
 @hydra.main(config_path="../lib/gflownet/config", config_name="train", version_base="1.1")
 def main(config):
     out = hydra.core.hydra_config.HydraConfig.get().runtime.output_dir
@@ -21,7 +20,7 @@ def main(config):
     random.seed(config.seed)
     np.random.seed(config.seed)
 
-    # a folder that holds a run is only written to when that run is taken up again from its last saved state
+
     saved = []
     if os.path.exists(out + "/marks.txt"):
         saved = np.loadtxt(out + "/marks.txt", ndmin=2)[:, 0].astype(int).tolist()
@@ -29,8 +28,7 @@ def main(config):
         assert saved and config.resume and config.start, "resume continues a run inside its own folder, and a folder that holds a run is only resumed"
         assert os.path.samefile(config.start, out + "/ckpts/%07d.ckpt" % saved[-1]), "resume starts from the last saved state of the run"
 
-    # one stage of one seed has five random streams: the initial weights, forward actions, uniform end states,
-    # draws from the bank, backward actions
+
     stage = ["whole", "A", "B"].index(config.proxy.scenario)
     seeds = np.random.SeedSequence([config.seed, stage]).generate_state(6, np.uint64).tolist()
     torch.manual_seed(seeds[0])
@@ -48,6 +46,9 @@ def main(config):
         state = torch.load(config.start)
         gfn.load_checkpoint(state)
         if config.resume:
+
+            same_layout = all(isinstance(feasible, np.bool_) for log_reward, feasible in state["memory"].values())
+            assert same_layout, "this state remembers its rewards"
             # the run goes on exactly where it stopped: bank, remembered rewards, counts and random streams
             step, seconds, gfn.actions, gfn.rng_states = state["step"], state["seconds"], state["actions"], state["torch"]
             gfn.bank.extend(state["bank"])
@@ -75,6 +76,7 @@ def main(config):
                 break
             step += 1
             gfn.it = step
+
             batch = Batch(env=gfn.env, proxy=proxy, device=gfn.device, float_type=gfn.float)
             batch.merge(gfn.sample_batch(n_forward=50, reward_limit=mark)[0])
             loss = gfn.loss.compute(batch, get_sublosses=True)["all"]

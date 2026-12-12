@@ -1,5 +1,5 @@
-# scores every saved state of the runs of one stage: evaluate.py <ellipse|A|B> [folder of the runs]
-# the runs of runs/ are written to results/, the runs of another folder to that folder
+
+
 import glob
 import sys
 
@@ -31,7 +31,7 @@ for run in sorted(glob.glob("%s/%s/*/seed*" % (runs, stage))):
             # the last state of the A run, which is scored on B with the A runs
             continue
         gfn.forward_policy.model.load_state_dict(torch.load("%s/ckpts/%07d.ckpt" % (run, mark))["forward"])
-        # 50,000 samples of the last state and 20,000 of the others, without random actions
+        # 50000 samples of the last state and 20,000 of the others, without random actions
         batches = 5 if mark == marks[-1, 0] else 2
         x = np.concatenate([gfn.sample_batch(n_forward=10000, train=False)[0].get_terminating_states(proxy=True).numpy() for _ in range(batches)])
         if x.shape[1] == 1:
